@@ -45,7 +45,7 @@ export function planOfflineNotificationCommit(
   notifyEmailIds: string[];
   state: OfflineNotificationState | null;
 } {
-  if ((current?.emailState ?? null) !== expectedEmailState) {
+  if ((current?.emailState || null) !== expectedEmailState) {
     return { committed: false, notifyEmailIds: [], state: null };
   }
   const notifyEmailIds = [...new Set(newEmailIds)].filter(

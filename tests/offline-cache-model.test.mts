@@ -85,3 +85,23 @@ test("notification cursor commit deduplicates IDs and rejects stale concurrent t
   assert.equal(stale.committed, false);
   assert.deepEqual(stale.notifyEmailIds, []);
 });
+
+test("the first notification cursor preserves an already saved alert preference", () => {
+  const firstCheck = planOfflineNotificationCommit(
+    "scope-one",
+    {
+      cacheScope: "scope-one",
+      emailState: "",
+      enabled: true,
+      notifiedEmailIds: [],
+      updatedAt: 1,
+    },
+    null,
+    "first-state",
+    [],
+    2,
+  );
+  assert.equal(firstCheck.state?.emailState, "first-state");
+  assert.equal(firstCheck.state?.enabled, true);
+  assert.deepEqual(firstCheck.notifyEmailIds, []);
+});

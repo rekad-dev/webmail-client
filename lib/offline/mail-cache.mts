@@ -177,11 +177,13 @@ export async function setOfflineNotificationsEnabled(
     const request = store.get(cacheScope);
     request.onsuccess = () => {
       const current = request.result as OfflineNotificationState | undefined;
-      if (!current || !current.emailState) {
-        transaction.abort();
-        return;
-      }
-      store.put({ ...current, enabled, updatedAt: Date.now() });
+      store.put({
+        cacheScope,
+        emailState: current?.emailState ?? "",
+        notifiedEmailIds: current?.notifiedEmailIds ?? [],
+        enabled,
+        updatedAt: Date.now(),
+      } satisfies OfflineNotificationState);
     };
     request.onerror = () => transaction.abort();
     transaction.oncomplete = () => resolve();
