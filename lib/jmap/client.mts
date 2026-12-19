@@ -2582,13 +2582,19 @@ export async function openJmapOAuthEventStream({
 }): Promise<JmapEventStreamResult> {
   const parsedSessionUrl = parseUrl(sessionUrl, undefined, allowInsecureHttp);
   const allowedOrigins = parseTrustedOrigins(trustedOrigins, parsedSessionUrl, allowInsecureHttp);
+  const discoveryFetch: typeof fetch = signal
+    ? (input, init) => fetchImpl(input, {
+      ...init,
+      signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+    })
+    : fetchImpl;
   const context = await createOAuthJmapContext({
     accessToken,
     expectedAccountId,
     sessionUrl,
     trustedOrigins,
     allowInsecureHttp,
-    fetchImpl,
+    fetchImpl: discoveryFetch,
   });
   if (!context.eventSourceUrl) {
     return { supported: false };

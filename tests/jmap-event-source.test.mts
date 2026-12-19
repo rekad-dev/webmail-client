@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { openJmapOAuthEventStream } from "../lib/jmap/client.mts";
 import {
   createJmapSseParser,
   expandJmapEventSourceUrl,
@@ -9,6 +10,28 @@ import {
 } from "../lib/jmap/event-source.mts";
 
 const TRUSTED = new Set(["https://mail.example.test"]);
+
+test("aborting the notification stream also stops JMAP session discovery", async () => {
+  const controller = new AbortController();
+  let discoverySignal: AbortSignal | null | undefined;
+  const pending = openJmapOAuthEventStream({
+    accessToken: "test-token",
+    expectedAccountId: "account-1",
+    sessionUrl: "https://mail.example.test/.well-known/jmap",
+    signal: controller.signal,
+    fetchImpl: async (_input, init) => {
+      discoverySignal = init?.signal;
+      return new Promise((_, reject) => {
+        discoverySignal?.addEventListener("abort", () => reject(discoverySignal?.reason), {
+          once: true,
+        });
+      });
+    },
+  });
+  controller.abort();
+  assert.equal(discoverySignal?.aborted, true);
+  await assert.rejects(pending);
+});
 
 test("expands simple RFC 8620 eventSourceUrl query placeholders", () => {
   const expanded = expandJmapEventSourceUrl(

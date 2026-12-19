@@ -17,8 +17,7 @@ const SSE_RESPONSE_HEADERS = {
   Vary: "Cookie",
 };
 
-const DEFAULT_STREAM_LIFETIME_MS = 45_000;
-const DEFAULT_KEEPALIVE_INTERVAL_MS = 20_000;
+const DEFAULT_STREAM_LIFETIME_MS = 10_000;
 const MAX_UPSTREAM_SSE_CHUNK_BYTES = 256 * 1024;
 
 type EventStreamOptions = Parameters<
@@ -43,7 +42,6 @@ export interface MailNotificationStreamDependencies {
   >;
   isTrustedOrigin(request: Request): boolean;
   streamLifetimeMs?: number;
-  keepaliveIntervalMs?: number;
 }
 
 function jsonResponse(body: unknown, status: number): Response {
@@ -58,8 +56,6 @@ export function createMailNotificationStreamGetHandler(
   dependencies: MailNotificationStreamDependencies,
 ) {
   const streamLifetimeMs = dependencies.streamLifetimeMs ?? DEFAULT_STREAM_LIFETIME_MS;
-  const keepaliveIntervalMs =
-    dependencies.keepaliveIntervalMs ?? DEFAULT_KEEPALIVE_INTERVAL_MS;
 
   return async function GET(request: Request): Promise<Response> {
     if (request.headers.has("origin") && !dependencies.isTrustedOrigin(request)) {
@@ -109,8 +105,15 @@ export function createMailNotificationStreamGetHandler(
       return jsonResponse({ error: "mail_unavailable" }, 503);
     }
 
-    const encoder = new TextEncoder();
+    if (request.signal.aborted) {
+      request.signal.removeEventListener("abort", onRequestAbort);
+      if (streamResult.supported) {
+        void streamResult.response.body?.cancel().catch(() => undefined);
+      }
+      return new Response(null, { status: 204, headers: JSON_RESPONSE_HEADERS });
+    }
 
+    const encoder = new TextEncoder();
     if (!streamResult.supported) {
       request.signal.removeEventListener("abort", onRequestAbort);
       const unsupportedBody = encoder.encode(
@@ -133,12 +136,10 @@ export function createMailNotificationStreamGetHandler(
     const decoder = new TextDecoder("utf-8", { fatal: false });
     let closed = false;
     let lifetimeTimer: ReturnType<typeof setTimeout> | undefined;
-    let keepaliveTimer: ReturnType<typeof setInterval> | undefined;
     let closeActiveStream: (() => void) | undefined;
 
     function cleanup() {
       if (lifetimeTimer !== undefined) clearTimeout(lifetimeTimer);
-      if (keepaliveTimer !== undefined) clearInterval(keepaliveTimer);
       request.signal.removeEventListener("abort", onRequestAbort);
       if (closeActiveStream) {
         request.signal.removeEventListener("abort", closeActiveStream);
@@ -182,10 +183,6 @@ export function createMailNotificationStreamGetHandler(
             enqueueText(sseFrame("state", change));
           }
         });
-
-        keepaliveTimer = setInterval(() => {
-          enqueueText(": keepalive\n\n");
-        }, keepaliveIntervalMs);
 
         lifetimeTimer = setTimeout(() => {
           enqueueText(sseFrame("reconnect", {}));

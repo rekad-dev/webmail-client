@@ -50,7 +50,6 @@ function makeHandler(overrides: Partial<MailNotificationStreamDependencies> = {}
     getJmapSettings: settings,
     isTrustedOrigin: () => true,
     streamLifetimeMs: 2_000,
-    keepaliveIntervalMs: 1_000,
     ...overrides,
   };
   return { GET: createMailNotificationStreamGetHandler(dependencies), dependencies };
@@ -118,14 +117,12 @@ test("streams ready and account-scoped state events without exposing account ids
 });
 
 test("emits reconnect before closing when the stream lifetime expires", async () => {
+  let upstreamCanceled = false;
   const neverEnding = new ReadableStream<Uint8Array>({
-    start() {
-      // Keep upstream open until aborted by lifetime timer.
-    },
+    cancel() { upstreamCanceled = true; },
   });
   const { GET } = makeHandler({
     streamLifetimeMs: 25,
-    keepaliveIntervalMs: 5_000,
     openEventStream: async () => ({
       supported: true,
       accountId: "account-1",
@@ -140,4 +137,28 @@ test("emits reconnect before closing when the stream lifetime expires", async ()
   const text = await response.text();
   assert.match(text, /event: ready/);
   assert.match(text, /event: reconnect/);
+  assert.equal(upstreamCanceled, true);
+});
+
+test("disconnecting closes the open notification stream and upstream reader", async () => {
+  const controller = new AbortController();
+  let upstreamSignal: AbortSignal | undefined;
+  let upstreamCanceled = false;
+  const { GET } = makeHandler({
+    openEventStream: async ({ signal }) => {
+      upstreamSignal = signal;
+      return {
+        supported: true,
+        accountId: "account-1",
+        response: new Response(new ReadableStream({
+          cancel() { upstreamCanceled = true; },
+        })),
+      };
+    },
+  });
+  const response = await GET(new Request(request(), { signal: controller.signal }));
+  controller.abort();
+  assert.equal(await response.text(), 'event: ready\ndata: {"supported":true}\n\n');
+  assert.equal(upstreamSignal?.aborted, true);
+  assert.equal(upstreamCanceled, true);
 });
