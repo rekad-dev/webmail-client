@@ -30,10 +30,12 @@ function notificationSummary(notifications: SettingsNotificationProps): string {
   return "New mail alerts are off.";
 }
 
-function transportLabel(transport: NotificationTransport): string {
+function transportLabel({ transport, enabled }: SettingsNotificationProps): string {
   if (transport === "live") return "Live updates active.";
   if (transport === "offline") return "Offline — updates resume when reconnected.";
-  return "Checking for new mail every minute.";
+  return enabled
+    ? "Checking for new mail about every minute."
+    : "Checking for new mail about every three minutes.";
 }
 
 export function SettingsView({
@@ -80,7 +82,7 @@ export function SettingsView({
               </p>
               {notifications.ready ? (
                 <p className="settings-notifications-meta">
-                  {transportLabel(notifications.transport)}
+                  {transportLabel(notifications)}
                 </p>
               ) : null}
               <div className="settings-notifications-actions">

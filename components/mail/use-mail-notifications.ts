@@ -13,13 +13,14 @@ import {
   parseInboxChangesBody,
   type InboxChangesBody,
 } from "./notification-helpers";
+import {
+  createNotificationUpdates,
+  type NotificationTransport,
+} from "./notification-updates.mts";
 
-const POLL_INTERVAL_MS = 60_000;
-const STREAM_RECONNECT_DELAYS_MS = [5_000, 15_000, 30_000, 60_000];
-const STREAM_STATE_DEBOUNCE_MS = 250;
 const BROADCAST_CHANNEL_NAME = "rekad-mail-notifications";
 
-export type NotificationTransport = "live" | "polling" | "offline";
+export type { NotificationTransport } from "./notification-updates.mts";
 export type NotificationPermissionState = NotificationPermission | "unsupported";
 
 interface UseMailNotificationsOptions {
@@ -101,7 +102,9 @@ export function useMailNotifications({
 
   const memoryStateRef = useRef<Map<string, OfflineNotificationState>>(new Map());
   const pollRef = useRef<(() => void) | null>(null);
+  const updateActivityRef = useRef<(() => void) | null>(null);
   const enabledRef = useRef(initialEnabled);
+  const inboxRefreshPending = useRef(false);
   const onInboxChangedRef = useRef(onInboxChanged);
   const onOpenTargetRef = useRef(onOpenTarget);
   const onSessionEndedRef = useRef(onSessionEnded);
@@ -119,10 +122,24 @@ export function useMailNotifications({
     onSessionEndedRef.current = onSessionEnded;
   }, [onSessionEnded]);
 
+  const applyEnabled = useCallback((enabled: boolean) => {
+    enabledRef.current = enabled;
+    setNotificationsEnabled(enabled);
+    updateActivityRef.current?.();
+  }, []);
+
   useEffect(() => {
-    setNotificationsEnabled(initialEnabled);
-    enabledRef.current = initialEnabled;
-  }, [initialEnabled]);
+    applyEnabled(initialEnabled);
+  }, [applyEnabled, initialEnabled]);
+
+  const refreshInboxWhenVisible = useCallback(() => {
+    if (document.visibilityState === "visible" && navigator.onLine) {
+      inboxRefreshPending.current = false;
+      onInboxChangedRef.current();
+    } else {
+      inboxRefreshPending.current = true;
+    }
+  }, []);
 
   useEffect(() => {
     if (localPreview) return;
@@ -181,7 +198,7 @@ export function useMailNotifications({
       };
       const plan = planOfflineNotificationCommit(
         scope,
-        current.emailState ? current : null,
+        current,
         expectedEmailState,
         nextEmailState,
         newEmailIds,
@@ -202,7 +219,9 @@ export function useMailNotifications({
 
   const persistEnabled = useCallback(
     async (scope: string, enabled: boolean): Promise<void> => {
-      enabledRef.current = enabled;
+      if (storageAvailable) {
+        await setOfflineNotificationsEnabled(scope, enabled);
+      }
       const existing = memoryStateRef.current.get(scope);
       memoryStateRef.current.set(scope, {
         cacheScope: scope,
@@ -211,67 +230,50 @@ export function useMailNotifications({
         notifiedEmailIds: existing?.notifiedEmailIds ?? [],
         updatedAt: Date.now(),
       });
-      if (storageAvailable) {
-        await setOfflineNotificationsEnabled(scope, enabled);
-      }
+      applyEnabled(enabled);
     },
-    [storageAvailable],
+    [applyEnabled, storageAvailable],
   );
 
   useEffect(() => {
     if (localPreview || !offlineScope || !notificationsReady) return;
-    if (typeof BroadcastChannel === "undefined") return;
-    const channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+    let channel: BroadcastChannel;
+    try {
+      channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+    } catch {
+      return;
+    }
     channelRef.current = channel;
     channel.onmessage = (event: MessageEvent<unknown>) => {
       const payload = event.data as Partial<BroadcastPayload> | null;
       if (!payload || payload.cacheScope !== offlineScope) return;
       if (payload.type === "inbox-changed") {
-        onInboxChangedRef.current();
+        refreshInboxWhenVisible();
       } else if (
         payload.type === "preference-changed" &&
         typeof payload.enabled === "boolean"
       ) {
-        enabledRef.current = payload.enabled;
-        setNotificationsEnabled(payload.enabled);
+        applyEnabled(payload.enabled);
       }
     };
     return () => {
       channel.close();
       if (channelRef.current === channel) channelRef.current = null;
     };
-  }, [localPreview, notificationsReady, offlineScope]);
+  }, [
+    applyEnabled,
+    localPreview,
+    notificationsReady,
+    offlineScope,
+    refreshInboxWhenVisible,
+  ]);
 
   useEffect(() => {
     if (localPreview || !notificationsReady || !offlineScope) return;
     const scope = offlineScope;
     let active = true;
-    let running = false;
+    let pageActive = true;
     let sessionEnded = false;
-    let streamUnsupported = false;
-    let errorAttempts = 0;
-    let eventSource: EventSource | null = null;
-    let reconnectTimer: number | null = null;
-    let stateDebounceTimer: number | null = null;
-    const controller = new AbortController();
-
-    function clearTimers() {
-      if (reconnectTimer !== null) {
-        window.clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
-      if (stateDebounceTimer !== null) {
-        window.clearTimeout(stateDebounceTimer);
-        stateDebounceTimer = null;
-      }
-    }
-
-    function closeEventSource() {
-      if (eventSource) {
-        eventSource.close();
-        eventSource = null;
-      }
-    }
 
     function deliverAlerts(
       notifyEmailIds: string[],
@@ -291,7 +293,7 @@ export function useMailNotifications({
         document.visibilityState === "visible" && document.hasFocus();
 
       if (
-        notificationsSupported &&
+        typeof Notification !== "undefined" &&
         Notification.permission === "granted" &&
         !isFocusedVisible
       ) {
@@ -327,22 +329,14 @@ export function useMailNotifications({
       }
     }
 
-    async function pollInboxChanges() {
-      if (
-        running ||
-        sessionEnded ||
-        !navigator.onLine ||
-        controller.signal.aborted
-      ) {
-        return;
-      }
-      running = true;
+    async function pollInboxChanges(signal: AbortSignal) {
+      let sawInboxChanges = false;
       try {
         const state = await readState(scope);
         let sinceState = state?.emailState || null;
-        let sawInboxChanges = false;
-        for (let pageIndex = 0; pageIndex < 5; pageIndex += 1) {
-          const page = await requestInboxChanges(scope, sinceState, controller.signal);
+        for (let pageIndex = 0; pageIndex < 5 && !signal.aborted; pageIndex += 1) {
+          const page = await requestInboxChanges(scope, sinceState, signal);
+          if (signal.aborted) break;
           const committed = await commitChanges(
             scope,
             sinceState,
@@ -352,162 +346,94 @@ export function useMailNotifications({
           if (!committed.committed) break;
           if (!active) return;
           if (page.hasInboxChanges) sawInboxChanges = true;
-          if (committed.enabled && committed.notifyEmailIds.length > 0) {
+          if (enabledRef.current && committed.enabled && committed.notifyEmailIds.length > 0) {
             deliverAlerts(committed.notifyEmailIds, page);
           }
           sinceState = page.emailState;
           if (!page.hasMore) break;
         }
-        if (sawInboxChanges) {
-          onInboxChangedRef.current();
-          channelRef.current?.postMessage({
-            type: "inbox-changed",
-            cacheScope: scope,
-          } satisfies BroadcastPayload);
-        }
-        if (active) setNotificationStatus(null);
+        if (active && !signal.aborted) setNotificationStatus(null);
       } catch (error) {
-        if (!active || controller.signal.aborted) return;
+        if (!active || signal.aborted) return;
         if (error instanceof Error && error.message === "sign_in_required") {
-          sessionEnded = true;
-          closeEventSource();
-          clearTimers();
-          onSessionEndedRef.current();
+          endSession();
           return;
         }
         setNotificationStatus(
           "New mail checks are temporarily unavailable. Use Refresh to retry.",
         );
       } finally {
-        running = false;
+        if (active && sawInboxChanges) {
+          refreshInboxWhenVisible();
+          channelRef.current?.postMessage({
+            type: "inbox-changed",
+            cacheScope: scope,
+          } satisfies BroadcastPayload);
+        }
       }
     }
 
-    function scheduleStreamConnect(delayMs: number) {
-      if (!active || sessionEnded || streamUnsupported || !navigator.onLine) return;
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      reconnectTimer = window.setTimeout(() => {
-        reconnectTimer = null;
-        connectEventSource();
-      }, delayMs);
+    function endSession() {
+      if (!active || sessionEnded) return;
+      sessionEnded = true;
+      updates.stop();
+      onSessionEndedRef.current();
     }
 
-    function connectEventSource() {
-      if (
-        !active ||
-        sessionEnded ||
-        streamUnsupported ||
-        typeof EventSource === "undefined" ||
-        !navigator.onLine
-      ) {
-        if (active) {
-          setTransport(navigator.onLine ? "polling" : "offline");
-        }
-        return;
-      }
-      closeEventSource();
-      const source = new EventSource("/api/mail/notifications/stream");
-      eventSource = source;
+    // Followers can share a leader only when they can receive its inbox changes.
+    const locks = channelRef.current ? navigator.locks : undefined;
+    const updates = createNotificationUpdates({
+      cacheScope: scope,
+      requestLock: locks?.request.bind(locks),
+      poll: pollInboxChanges,
+      setTransport,
+      onSessionEnded: endSession,
+    });
 
-      source.addEventListener("ready", () => {
-        if (!active) return;
-        errorAttempts = 0;
-        setTransport("live");
-      });
-
-      source.addEventListener("state", () => {
-        if (!active) return;
-        errorAttempts = 0;
-        setTransport("live");
-        if (stateDebounceTimer !== null) window.clearTimeout(stateDebounceTimer);
-        stateDebounceTimer = window.setTimeout(() => {
-          stateDebounceTimer = null;
-          void pollInboxChanges();
-        }, STREAM_STATE_DEBOUNCE_MS);
-      });
-
-      source.addEventListener("reconnect", () => {
-        if (!active) return;
-        closeEventSource();
-        scheduleStreamConnect(250);
-      });
-
-      source.addEventListener("unsupported", () => {
-        if (!active) return;
-        streamUnsupported = true;
-        closeEventSource();
-        setTransport("polling");
-      });
-
-      source.onerror = () => {
-        if (!active) return;
-        closeEventSource();
-        if (!navigator.onLine) {
-          setTransport("offline");
-          return;
-        }
-        setTransport("polling");
-        const delay =
-          STREAM_RECONNECT_DELAYS_MS[
-            Math.min(errorAttempts, STREAM_RECONNECT_DELAYS_MS.length - 1)
-          ]!;
-        errorAttempts += 1;
-        scheduleStreamConnect(delay);
-      };
+    function updateActivity() {
+      const visible = pageActive && document.visibilityState === "visible";
+      const online = pageActive && navigator.onLine;
+      if (visible && online && inboxRefreshPending.current) refreshInboxWhenVisible();
+      updates.update({ visible, online, alertsEnabled: enabledRef.current });
+    }
+    function onPageHide() {
+      pageActive = false;
+      updateActivity();
+    }
+    function onPageShow() {
+      pageActive = true;
+      updateActivity();
     }
 
-    const onVisible = () => {
-      if (document.visibilityState === "visible") {
-        void pollInboxChanges();
-        if (!eventSource && !streamUnsupported) {
-          errorAttempts = 0;
-          connectEventSource();
-        }
-      }
-    };
-
-    const onOnline = () => {
-      setTransport("polling");
-      void pollInboxChanges();
-      if (!streamUnsupported) {
-        errorAttempts = 0;
-        connectEventSource();
-      }
-    };
-
-    const onOffline = () => {
-      closeEventSource();
-      clearTimers();
-      setTransport("offline");
-    };
-
-    pollRef.current = () => void pollInboxChanges();
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
-    document.addEventListener("visibilitychange", onVisible);
-    const interval = window.setInterval(() => void pollInboxChanges(), POLL_INTERVAL_MS);
-
-    void pollInboxChanges();
-    connectEventSource();
+    pollRef.current = updates.pollNow;
+    updateActivityRef.current = updateActivity;
+    document.addEventListener("visibilitychange", updateActivity);
+    window.addEventListener("focus", updateActivity);
+    window.addEventListener("online", updateActivity);
+    window.addEventListener("offline", updateActivity);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    updateActivity();
 
     return () => {
       active = false;
-      controller.abort();
-      clearTimers();
-      closeEventSource();
-      window.clearInterval(interval);
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
-      document.removeEventListener("visibilitychange", onVisible);
-      if (pollRef.current) pollRef.current = null;
+      updates.stop();
+      document.removeEventListener("visibilitychange", updateActivity);
+      window.removeEventListener("focus", updateActivity);
+      window.removeEventListener("online", updateActivity);
+      window.removeEventListener("offline", updateActivity);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+      pollRef.current = null;
+      updateActivityRef.current = null;
     };
   }, [
     commitChanges,
     localPreview,
     notificationsReady,
-    notificationsSupported,
     offlineScope,
     readState,
+    refreshInboxWhenVisible,
   ]);
 
   const toggleNotifications = useCallback(async () => {
@@ -516,7 +442,6 @@ export function useMailNotifications({
     try {
       if (notificationsEnabled) {
         await persistEnabled(offlineScope, false);
-        setNotificationsEnabled(false);
         const message = "New mail alerts are off for this account.";
         setNotificationStatus(message);
         toast.info(message);
@@ -551,7 +476,6 @@ export function useMailNotifications({
       }
 
       await persistEnabled(offlineScope, true);
-      setNotificationsEnabled(true);
       const message = "New mail alerts are on for this account.";
       setNotificationStatus(message);
       toast.success(message);
