@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter_Tight, Nunito } from "next/font/google";
 import "./styles.css";
 import { Toaster } from "@/components/ui/sonner";
+import { MailSpeedInsights } from "./speed-insights";
 
 const nunito = Nunito({
   variable: "--font-nunito",
@@ -25,6 +26,7 @@ export const metadata: Metadata = {
   title: { default: title, template: "%s | rekad Mail" },
   description,
   applicationName: "rekad Mail",
+  referrer: "strict-origin",
   alternates: { canonical: "/" },
   robots: { index: true, follow: true },
   openGraph: {
@@ -48,6 +50,7 @@ export default function RootLayout({
       <body>
         {children}
         <Toaster />
+        <MailSpeedInsights />
       </body>
     </html>
   );
