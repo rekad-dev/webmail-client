@@ -116,13 +116,14 @@ test("streams ready and account-scoped state events without exposing account ids
   assert.equal(text.includes("account-1"), false);
 });
 
-test("emits reconnect before closing when the stream lifetime expires", async () => {
+test("emits reconnect and closes the upstream stream after ten seconds by default", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let upstreamCanceled = false;
   const neverEnding = new ReadableStream<Uint8Array>({
     cancel() { upstreamCanceled = true; },
   });
   const { GET } = makeHandler({
-    streamLifetimeMs: 25,
+    streamLifetimeMs: undefined,
     openEventStream: async () => ({
       supported: true,
       accountId: "account-1",
@@ -134,6 +135,9 @@ test("emits reconnect before closing when the stream lifetime expires", async ()
   });
   const response = await GET(request());
   assert.equal(response.status, 200);
+  t.mock.timers.tick(9_999);
+  assert.equal(upstreamCanceled, false);
+  t.mock.timers.tick(1);
   const text = await response.text();
   assert.match(text, /event: ready/);
   assert.match(text, /event: reconnect/);
