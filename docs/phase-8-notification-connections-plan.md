@@ -1,5 +1,6 @@
 ---
-status: draft
+status: approved
+approved: 2026-12-20 by Ravel
 ---
 
 # Phase 8 — Reduce notification connection time
