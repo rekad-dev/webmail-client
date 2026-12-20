@@ -8,6 +8,7 @@ const STATE_DEBOUNCE_MS = 250;
 const RECENT_CHECK_MS = 5_000;
 
 export type NotificationTransport = "live" | "polling" | "offline";
+export type NotificationSignal = "inbox-changed" | "poll-requested";
 
 type StreamResult = "reconnect" | "unsupported" | "session-ended" | "interrupted";
 
@@ -72,7 +73,9 @@ interface NotificationUpdatesOptions {
   requestLock?: NotificationLockRequest;
   poll: (signal: AbortSignal) => Promise<void>;
   setTransport: (transport: NotificationTransport) => void;
+  onInboxChanged: () => void;
   onSessionEnded: () => void;
+  broadcast?: (type: NotificationSignal) => void;
   openStream?: typeof readNotificationStream;
 }
 
@@ -81,7 +84,9 @@ export function createNotificationUpdates({
   requestLock,
   poll,
   setTransport,
+  onInboxChanged,
   onSessionEnded,
+  broadcast,
   openStream = readNotificationStream,
 }: NotificationUpdatesOptions) {
   const lockName = `rekad-mail-notifications:${cacheScope}`;
@@ -229,6 +234,26 @@ export function createNotificationUpdates({
     void runUpdates(signal, current, false);
   }
 
+  function refreshInbox() {
+    if (!stopped && activity?.visible && activity.online) onInboxChanged();
+  }
+
+  function inboxChanged() {
+    refreshInbox();
+    broadcast?.("inbox-changed");
+  }
+
+  function receiveBroadcast(type: NotificationSignal) {
+    if (type === "inbox-changed") refreshInbox();
+    else manualPoll?.();
+  }
+
+  function pollNow() {
+    if (stopped || !activity?.visible || !activity.online) return;
+    if (manualPoll) manualPoll();
+    else broadcast?.("poll-requested");
+  }
+
   function update(current: Activity) {
     if (
       stopped ||
@@ -237,11 +262,15 @@ export function createNotificationUpdates({
         activity.alertsEnabled === current.alertsEnabled)
     ) return;
 
+    const returning = activity && (!activity.visible || !activity.online);
     activity = current;
     job?.abort();
     job = undefined;
     setTransport(current.online ? "polling" : "offline");
     if (!current.online || (!current.visible && !current.alertsEnabled)) return;
+
+    // A returning tab may have missed an inbox invalidation while suspended.
+    if (returning) refreshInbox();
 
     job = new AbortController();
     if (current.visible) {
@@ -251,5 +280,5 @@ export function createNotificationUpdates({
     }
   }
 
-  return { update, stop, pollNow: () => manualPoll?.() };
+  return { update, stop, pollNow, inboxChanged, receiveBroadcast };
 }

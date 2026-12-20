@@ -6,6 +6,7 @@ import {
   createNotificationUpdates,
   readNotificationStream,
   type NotificationLockRequest,
+  type NotificationSignal,
   type NotificationTransport,
 } from "../components/mail/notification-updates.mts";
 
@@ -30,11 +31,13 @@ function makeTab(t: TestContext, options: {
   requestLock?: NotificationLockRequest;
   checkInbox?: () => Promise<void>;
   openStream?: OpenStream;
+  broadcast?: (type: NotificationSignal) => void;
 } = {}) {
   const polls: number[] = [];
   const streams: AbortSignal[] = [];
   const transport: NotificationTransport[] = [];
   let ended = 0;
+  let refreshes = 0;
   const updates = createNotificationUpdates({
     cacheScope: options.cacheScope ?? t.name,
     requestLock: options.withLocks === false
@@ -45,7 +48,9 @@ function makeTab(t: TestContext, options: {
       await options.checkInbox?.();
     },
     setTransport: (value) => { transport.push(value); },
+    onInboxChanged: () => { refreshes += 1; },
     onSessionEnded: () => { ended += 1; },
+    broadcast: options.broadcast,
     openStream: (signal, onEvent) => {
       streams.push(signal);
       if (options.openStream) return options.openStream(signal, onEvent);
@@ -56,7 +61,7 @@ function makeTab(t: TestContext, options: {
     },
   });
   t.after(updates.stop);
-  return { ...updates, polls, streams, transport, sessionEnds: () => ended };
+  return { ...updates, polls, streams, transport, sessionEnds: () => ended, refreshes: () => refreshes };
 }
 
 test("elects one visible leader per account and hands off when the leader hides", async (t) => {
@@ -106,6 +111,29 @@ test("a waiting tab withdraws from the election when it hides", async (t) => {
   second.update(visible);
   await tick(1);
   assert.equal(second.streams.length, 1);
+});
+
+test("a returning follower refreshes without a broadcast and asks its leader to check now", async (t) => {
+  const tick = useClock(t);
+  const leader = makeTab(t);
+  const follower = makeTab(t, { broadcast: (type) => leader.receiveBroadcast(type) });
+
+  leader.update(visible);
+  follower.update(hidden);
+  await tick(1);
+  assert.equal(follower.refreshes(), 0);
+
+  follower.update(visible);
+  await tick(1);
+  assert.equal(follower.refreshes(), 1);
+  assert.equal(follower.polls.length, 0);
+  assert.equal(leader.polls.length, 1);
+
+  follower.pollNow();
+  await tick(1);
+  assert.equal(leader.polls.length, 2);
+  assert.equal(follower.polls.length, 0);
+  assert.equal(follower.streams.length, 0);
 });
 
 test("hidden tabs poll for enabled alerts and catch up as soon as they become visible", async (t) => {
