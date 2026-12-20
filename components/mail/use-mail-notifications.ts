@@ -296,12 +296,14 @@ export function useMailNotifications({
 
     async function pollInboxChanges(signal: AbortSignal) {
       let sawInboxChanges = false;
+      let checkedEmailState: string | undefined;
       try {
         const state = await readState(scope);
         let sinceState = state?.emailState || null;
         for (let pageIndex = 0; pageIndex < 5 && !signal.aborted; pageIndex += 1) {
           const page = await requestInboxChanges(scope, sinceState, signal);
           if (signal.aborted) break;
+          checkedEmailState = page.emailState;
           const committed = await commitChanges(
             scope,
             sinceState,
@@ -328,7 +330,9 @@ export function useMailNotifications({
           "New mail checks are temporarily unavailable. Use Refresh to retry.",
         );
       } finally {
-        if (active && sawInboxChanges) updates.inboxChanged();
+        if (active && checkedEmailState !== undefined) {
+          updates.reportInboxCheck(checkedEmailState, sawInboxChanges);
+        }
       }
     }
 

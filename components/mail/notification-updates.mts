@@ -98,6 +98,7 @@ export function createNotificationUpdates({
   let nextConnectAt = 0;
   let errorAttempts = 0;
   let manualPoll: (() => void) | undefined;
+  let lastObservedEmailState: string | undefined;
 
   function stop() {
     stopped = true;
@@ -241,9 +242,12 @@ export function createNotificationUpdates({
     if (!stopped && activity?.visible && activity.online) onInboxChanged();
   }
 
-  function inboxChanged() {
-    refreshInbox();
-    broadcast?.("inbox-changed");
+  function reportInboxCheck(emailState: string, hasInboxChanges: boolean) {
+    // Another tab can advance the shared alert cursor before this tab polls.
+    const inboxMayBeStale = !broadcast && emailState !== lastObservedEmailState;
+    lastObservedEmailState = emailState;
+    if (hasInboxChanges || inboxMayBeStale) refreshInbox();
+    if (hasInboxChanges) broadcast?.("inbox-changed");
   }
 
   function receiveBroadcast(type: NotificationSignal) {
@@ -283,5 +287,5 @@ export function createNotificationUpdates({
     }
   }
 
-  return { update, stop, pollNow, inboxChanged, receiveBroadcast };
+  return { update, stop, pollNow, reportInboxCheck, receiveBroadcast };
 }

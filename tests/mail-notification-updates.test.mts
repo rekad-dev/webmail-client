@@ -9,6 +9,7 @@ import {
   type NotificationSignal,
   type NotificationTransport,
 } from "../components/mail/notification-updates.mts";
+import { planOfflineNotificationCommit } from "../lib/offline/mail-cache-model.mts";
 
 const visible = { visible: true, online: true, alertsEnabled: true };
 const hidden = { ...visible, visible: false };
@@ -293,6 +294,49 @@ test("polls without streaming when coordination or upstream streaming is unavail
   assert.equal(blockedLock.streams.length, 0);
   assert.equal(unsupported.polls.length, 2);
   assert.equal(unsupported.streams.length, 1);
+});
+
+test("polling tabs without broadcasts refresh both inboxes after one advances the shared alert cursor", async (t) => {
+  const tick = useClock(t);
+  let emailState = "before-new-mail";
+  let sharedState = planOfflineNotificationCommit(t.name, null, null, emailState, []).state!;
+  const alerted: string[] = [];
+
+  function makePollingTab() {
+    const tab = makeTab(t, {
+      withLocks: false,
+      checkInbox: async () => {
+        const sinceState = sharedState.emailState;
+        const hasInboxChanges = sinceState !== emailState;
+        const commit = planOfflineNotificationCommit(
+          t.name,
+          sharedState,
+          sinceState,
+          emailState,
+          hasInboxChanges ? ["new-message"] : [],
+        );
+        sharedState = commit.state!;
+        alerted.push(...commit.notifyEmailIds);
+        tab.reportInboxCheck(emailState, hasInboxChanges);
+      },
+    });
+    tab.update(visible);
+    return tab;
+  }
+
+  const first = makePollingTab();
+  const second = makePollingTab();
+  await tick(1);
+  const initialRefreshes = [first.refreshes(), second.refreshes()];
+
+  emailState = "after-new-mail";
+  await tick(59_999);
+  const expectedRefreshes = initialRefreshes.map((count) => count + 1);
+  assert.deepEqual([first.refreshes(), second.refreshes()], expectedRefreshes);
+  assert.deepEqual(alerted, ["new-message"]);
+
+  await tick(60_000);
+  assert.deepEqual([first.refreshes(), second.refreshes()], expectedRefreshes);
 });
 
 test("coalesces stream changes and rechecks once after an in-flight poll", async (t) => {
