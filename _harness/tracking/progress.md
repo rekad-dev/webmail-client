@@ -5,6 +5,18 @@ scope: progress
 
 # Progress
 
+## 2026-12-21 Phase 8 notification removal
+
+Ravel approved the plan on 2026-12-20. The implementation removes browser
+alerts, polling, and streaming while keeping the authenticated Inbox load
+and Refresh. The IndexedDB v2 store is kept for rollback. The production build
+check and signed-in regression procedure are documented in the
+[approved plan](../../docs/phase-8-remove-notifications-plan.md).
+
+[PR #3](https://github.com/rekad-dev/webmail-client/pull/3) records the stage
+verification. Ravel's merge decision and promotion approval are pending.
+The signed-in Inbox and browser-storage regression remain to be run.
+
 ## Cross-phase rich-text composition and managed banners
 
 - Implemented a Tiptap rich-text editor for all users, preserving formatted
@@ -29,7 +41,7 @@ scope: progress
   operations were run for this change. The authorized production database
   migration and its read-only verification are the only live operations.
 
-## Current work: Phase 6 complete; Phases 5, 7, and 8 in progress
+## Historical checkpoint: Phase 6 complete; Phases 5, 7, and 8 in progress
 
 - The user explicitly directed continuing through Phases 6, 7, and 8. The
   implementation is present in commits `8969c27`, `ea5f6ef`, and `c6264b7`.
@@ -418,10 +430,6 @@ scope: progress
 
 ## Next
 
-Resume Ego TaskSpace 16, `rekad phase 6-8 production verification 2026-10-25`,
-after the user signs in as the first dedicated test account. Complete the
-approved Inbox/compose, offline-cache scope/sync, and notification polling
-review without granting notification permission or opening messages. Then use
-`reference.png` for the separately approved upload/download test, save a
-temporary draft, and remove that exact draft. Do not send email or change
-Stalwart settings; never use the admin API key for mailbox access.
+Await Ravel's merge decision and promotion approval for
+[PR #3](https://github.com/rekad-dev/webmail-client/pull/3). Run the signed-in
+regression with approved synthetic mail on an origin that accepts sign-in.

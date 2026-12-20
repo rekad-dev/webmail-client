@@ -1,7 +1,7 @@
 export type MailIconName =
   | "mail" | "inbox" | "send" | "file" | "archive" | "trash"
   | "folder" | "search" | "chevron-left" | "chevron-right" | "chevron-down"
-  | "refresh" | "plus" | "more" | "bell" | "offline" | "close"
+  | "refresh" | "plus" | "more" | "offline" | "close"
   | "minimize" | "expand" | "paperclip" | "star" | "sidebar"
   | "reply" | "forward" | "code" | "settings";
 
@@ -20,7 +20,6 @@ const paths: Record<MailIconName, string> = {
   refresh: "M20 7V2m0 0h-5m5 0-3.2 3.2A9 9 0 1 0 21 13",
   plus: "M12 4v16M4 12h16",
   more: "M12 4v.01M12 12v.01M12 20v.01",
-  bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4",
   offline: "M12 3v12m-4-4 4 4 4-4M4 15v6h16v-6",
   close: "m5 5 14 14M19 5 5 19",
   minimize: "M4 12h16",

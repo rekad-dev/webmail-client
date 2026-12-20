@@ -25,48 +25,6 @@ export interface OfflineAccountRecord {
   syncedAt: number;
 }
 
-export interface OfflineNotificationState {
-  cacheScope: string;
-  emailState: string;
-  enabled: boolean;
-  notifiedEmailIds: string[];
-  updatedAt: number;
-}
-
-export function planOfflineNotificationCommit(
-  cacheScope: string,
-  current: OfflineNotificationState | null,
-  expectedEmailState: string | null,
-  nextEmailState: string,
-  newEmailIds: string[],
-  timestamp = Date.now(),
-): {
-  committed: boolean;
-  notifyEmailIds: string[];
-  state: OfflineNotificationState | null;
-} {
-  if ((current?.emailState ?? null) !== expectedEmailState) {
-    return { committed: false, notifyEmailIds: [], state: null };
-  }
-  const notifyEmailIds = [...new Set(newEmailIds)].filter(
-    (id) => !(current?.notifiedEmailIds ?? []).includes(id),
-  );
-  return {
-    committed: true,
-    notifyEmailIds,
-    state: {
-      cacheScope,
-      emailState: nextEmailState,
-      enabled: current?.enabled ?? false,
-      notifiedEmailIds: [...new Set([
-        ...(current?.notifiedEmailIds ?? []),
-        ...newEmailIds,
-      ])].slice(-100),
-      updatedAt: timestamp,
-    },
-  };
-}
-
 export class OfflineCacheLimitError extends Error {
   constructor() {
     super("This message cannot fit in the offline mail cache.");

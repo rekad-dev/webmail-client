@@ -514,52 +514,20 @@ Distinguish application-shell caching from actual offline mail data availability
 
 ---
 
-## Phase 8 — Notifications & Real-Time Updates
+## Phase 8 — Remove webmail notifications
 
-**Priority: P2 — Optional**
+Ravel approved the [notification removal plan](docs/phase-8-remove-notifications-plan.md)
+on 2026-12-20. New mail appears on manual Refresh or a fresh page load.
+Ordinary mailbox navigation still loads the selected mailbox.
 
-### Objective
-
-Provide timely inbox updates without unnecessary infrastructure.
-
-Implement notification mechanisms progressively.
-
-### Step A — Lightweight polling
-
-- Poll for changes while the application is active.
-- Update unread counts.
-- Avoid unnecessary repeated requests.
-
-### Step B — JMAP real-time updates
-
-- Evaluate Stalwart's JMAP EventSource support.
-- Implement authenticated change subscriptions where practical.
-- Handle disconnections and reconnection.
-- Refresh affected mailbox data after receiving state changes.
-
-### Step C — Browser notifications
-
-- Request notification permission only when appropriate.
-- Notify users of genuinely new messages.
-- Avoid duplicate notifications.
-
-### Step D — Background push (optional)
-
-Only if needed:
-
-- Service worker
-- Web Push subscriptions
-- Server-side push delivery
-- Subscription lifecycle management
-
-Do not add background infrastructure just because it is technically possible.
-
-### Acceptance criteria
-
-- New mail updates appear reliably.
-- Notifications aren't duplicated.
-- Users can control notification permission.
-- Failures degrade gracefully to manual refresh or polling.
+- Remove browser alerts, notification polling, and the JMAP event stream.
+- Keep the authenticated mailbox listing, the session guard, account switching,
+  and Refresh inside the Inbox, a conversation, or a message.
+- Retain the legacy IndexedDB store and its cleanup for rollback.
+- Verify the two removed routes return 404 and the Inbox waits for an explicit
+  load while idle. Use synthetic mail for the browser regression.
+- Stage a protected production build in Singapore. Release it only with
+  Ravel's approval.
 
 ---
 

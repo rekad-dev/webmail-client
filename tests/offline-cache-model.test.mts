@@ -8,7 +8,6 @@ import {
   MAX_OFFLINE_MESSAGES,
   OfflineCacheLimitError,
   planOfflineCacheSave,
-  planOfflineNotificationCommit,
 } from "../lib/offline/mail-cache-model.mts";
 
 function content(emailId: string, textBody = "body") {
@@ -51,37 +50,4 @@ test("offline cache stays within its serialized byte cap and rejects an oversize
     () => createOfflineMessageRecord("scope-one", content("too-large", "x".repeat(MAX_OFFLINE_MESSAGE_BYTES))),
     OfflineCacheLimitError,
   );
-});
-
-test("notification cursor commit deduplicates IDs and rejects stale concurrent tabs", () => {
-  const current = {
-    cacheScope: "scope-one",
-    emailState: "state-1",
-    enabled: true,
-    notifiedEmailIds: ["already-notified"],
-    updatedAt: 1,
-  };
-  const committed = planOfflineNotificationCommit(
-    "scope-one",
-    current,
-    "state-1",
-    "state-2",
-    ["already-notified", "new-email", "new-email"],
-    2,
-  );
-  assert.equal(committed.committed, true);
-  assert.deepEqual(committed.notifyEmailIds, ["new-email"]);
-  assert.equal(committed.state?.enabled, true);
-  assert.deepEqual(committed.state?.notifiedEmailIds, ["already-notified", "new-email"]);
-
-  const stale = planOfflineNotificationCommit(
-    "scope-one",
-    current,
-    "other-state",
-    "state-3",
-    ["another-email"],
-    3,
-  );
-  assert.equal(stale.committed, false);
-  assert.deepEqual(stale.notifyEmailIds, []);
 });

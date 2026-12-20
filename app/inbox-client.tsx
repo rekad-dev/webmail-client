@@ -19,11 +19,9 @@ import { SharedAccountNav } from "@/components/mail/shared-account-nav";
 import { MailSearch, type SearchFilters } from "@/components/mail/mail-search";
 import { SettingsView } from "./settings/settings-view";
 import { useSessionGuard } from "@/components/mail/use-session-guard";
-import { useMailNotifications } from "@/components/mail/use-mail-notifications";
 import {
   applyOfflineSyncPage,
   clearOtherOfflineAccounts,
-  getOfflineNotificationState,
   getOfflineCache,
   MAX_OFFLINE_MESSAGES,
   OfflineCacheLimitError,
@@ -448,9 +446,6 @@ export function InboxClient({
     : "Preparing offline copies…");
   const [offlineSavePendingId, setOfflineSavePendingId] = useState<string | null>(null);
   const [offlineSaveError, setOfflineSaveError] = useState<string | null>(null);
-  const [notificationsReady, setNotificationsReady] = useState(false);
-  const [initialNotificationsEnabled, setInitialNotificationsEnabled] = useState(false);
-  const [notificationStorageAvailable, setNotificationStorageAvailable] = useState(false);
   const offlineSyncPending = useRef(false);
   const [readUpdateError, setReadUpdateError] = useState(false);
   const [isComposeOpen, setIsComposeOpen] = useState(false);
@@ -549,23 +544,16 @@ export function InboxClient({
         await clearOtherOfflineAccounts(scope);
         setActiveOfflineScope(scope);
         const cache = await getOfflineCache(scope);
-        const notificationState = await getOfflineNotificationState(scope);
         if (!active) return;
         setOfflineCount(cache.messages.length);
         setOfflineSavedIds(new Set(cache.messages.map((message) => message.emailId)));
         setOfflineReady(true);
-        setNotificationStorageAvailable(true);
-        setInitialNotificationsEnabled(notificationState?.enabled ?? false);
-        setNotificationsReady(true);
         setOfflineStatus(cache.messages.length === 0
           ? "Choose Save offline on a message to keep a copy on this device."
           : `${cache.messages.length} offline ${cache.messages.length === 1 ? "copy" : "copies"} on this device.`);
       } catch {
         if (!active) return;
         setOfflineReady(false);
-        setNotificationStorageAvailable(false);
-        setInitialNotificationsEnabled(false);
-        setNotificationsReady(true);
         setOfflineStatus("Offline storage is unavailable. Sign in online and try again.");
       }
     }
@@ -651,52 +639,6 @@ export function InboxClient({
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [localPreview, offlineReady, offlineScope, refreshVersion]);
-
-  function openNotificationTarget(target: { emailId: string; threadId: string } | null) {
-    if (localPreview) return;
-    if (isComposeOpen) setIsComposeMinimized(true);
-    showMail();
-    if (sharedAccountId !== null) selectSharedAccount(null);
-    if (target) {
-      openThread(target.threadId);
-      openMessage(target.emailId);
-      return;
-    }
-    const inbox = sharedAccountId === null
-      ? mailboxes?.find((mailbox) => mailbox.role === "inbox")
-      : undefined;
-    if (inbox) {
-      selectMailbox(inbox.id);
-    } else {
-      setFavorites(false);
-      setMailboxId(null);
-      setPosition(0);
-      setOpenEmailId(null);
-      setOpenThreadId(null);
-      setThreadView(null);
-      setEmailDetail(null);
-    }
-  }
-
-  const {
-    notificationsEnabled,
-    notificationsSupported,
-    notificationPermission,
-    notificationStatus,
-    notificationTransport,
-    toggleNotifications,
-    sendTestNotification,
-    pollNow: pollNotificationsNow,
-  } = useMailNotifications({
-    localPreview,
-    offlineScope,
-    notificationsReady,
-    initialEnabled: initialNotificationsEnabled,
-    storageAvailable: notificationStorageAvailable,
-    onInboxChanged: () => setRefreshVersion((value) => value + 1),
-    onOpenTarget: openNotificationTarget,
-    onSessionEnded: () => setActionSessionEnded(true),
-  });
 
   useEffect(() => {
     if (localPreview) return;
@@ -1036,7 +978,6 @@ export function InboxClient({
     if (target === "message") setDetailLoading(true);
     else if (target === "thread") setThreadLoading(true);
     else setIsLoading(true);
-    pollNotificationsNow();
     if (openEmailId) {
       setDetailRefreshVersion((value) => value + 1);
       setRefreshVersion((value) => value + 1);
@@ -1553,19 +1494,12 @@ export function InboxClient({
             <Button className="refresh-button" disabled={localPreview || currentViewLoading} aria-busy={currentViewLoading}
               onClick={refresh} aria-label={refreshLabel} size="icon" variant="ghost"
               title={refreshLabel}><MailIcon name="refresh" size={18} /></Button>
-            <Button className="header-notification" disabled={localPreview || !notificationsReady || (!notificationsEnabled && !notificationsSupported)}
-              aria-label={notificationsEnabled ? "Turn off new mail alerts" : "Enable new mail alerts"}
-              aria-pressed={notificationsEnabled} onClick={() => void toggleNotifications()} size="icon" variant="ghost"
-              title={!notificationsSupported ? "Browser notifications are unavailable" : notificationsEnabled ? "New mail alerts are enabled" : "Enable new mail alerts"}>
-              <MailIcon name="bell" size={18} />
-            </Button>
             <span className="header-divider" />
             {localPreview ? (
               <span className="local-preview-account-label">Local preview</span>
             ) : (
               <AccountMenu accountEmail={accountEmail} displayAccount={displayAccount} pictureVersion={pictureVersion} />
             )}
-            {notificationStatus ? <span className="visually-hidden" role="status">{notificationStatus}</span> : null}
           </div>
       </header>
       <aside className="mail-sidebar" aria-label="Mail navigation">
@@ -1635,15 +1569,6 @@ export function InboxClient({
             pictureVersion={pictureVersion}
             pictureAvailable={profilePictureAvailable}
             onPictureChange={setPictureVersion}
-            notifications={localPreview ? undefined : {
-              ready: notificationsReady,
-              supported: notificationsSupported,
-              enabled: notificationsEnabled,
-              permission: notificationPermission,
-              transport: notificationTransport,
-              onToggle: () => void toggleNotifications(),
-              onSendTest: sendTestNotification,
-            }}
           />
         ) : <>
         <div className={`mail-workspace${openThreadId || openEmailId ? " has-open-message" : ""}`}>
