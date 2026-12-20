@@ -4,19 +4,18 @@ import {
   MAX_OFFLINE_CACHE_BYTES,
   MAX_OFFLINE_MESSAGES,
   OfflineCacheLimitError,
-  planOfflineNotificationCommit,
   planOfflineCacheSave,
   type OfflineAccountRecord,
   type OfflineMessageContent,
   type OfflineMessageRecord,
-  type OfflineNotificationState,
 } from "./mail-cache-model.mts";
 
 const DATABASE_NAME = "rekad-offline-mail";
 const DATABASE_VERSION = 2;
 const MESSAGE_STORE = "messages";
 const ACCOUNT_STORE = "accounts";
-const NOTIFICATION_STORE = "notifications";
+// Keep the v2 notifications store so earlier builds can still open the database after rollback.
+const LEGACY_NOTIFICATION_STORE = "notifications";
 const ACTIVE_SCOPE_KEY = "rekad-mail-offline-scope";
 
 export { MAX_OFFLINE_CACHE_BYTES, MAX_OFFLINE_MESSAGES };
@@ -45,8 +44,8 @@ function openDatabase(): Promise<IDBDatabase> {
       if (!database.objectStoreNames.contains(ACCOUNT_STORE)) {
         database.createObjectStore(ACCOUNT_STORE, { keyPath: "cacheScope" });
       }
-      if (!database.objectStoreNames.contains(NOTIFICATION_STORE)) {
-        database.createObjectStore(NOTIFICATION_STORE, { keyPath: "cacheScope" });
+      if (!database.objectStoreNames.contains(LEGACY_NOTIFICATION_STORE)) {
+        database.createObjectStore(LEGACY_NOTIFICATION_STORE, { keyPath: "cacheScope" });
       }
     };
     request.onerror = () => reject(request.error ?? new Error("Offline storage could not open."));
@@ -87,107 +86,6 @@ export async function getOfflineCache(cacheScope: string): Promise<{
   } finally {
     database.close();
   }
-}
-
-export async function getOfflineNotificationState(
-  cacheScope: string,
-): Promise<OfflineNotificationState | null> {
-  const database = await openDatabase();
-  try {
-    const transaction = database.transaction(NOTIFICATION_STORE, "readonly");
-    const request = transaction.objectStore(NOTIFICATION_STORE).get(cacheScope);
-    return await new Promise((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result ?? null);
-      request.onerror = () => reject(request.error ?? new Error("Notification settings could not be read."));
-    });
-  } finally {
-    database.close();
-  }
-}
-
-export async function commitOfflineNotificationChanges(
-  cacheScope: string,
-  expectedEmailState: string | null,
-  nextEmailState: string,
-  newEmailIds: string[],
-): Promise<{ committed: boolean; notifyEmailIds: string[]; enabled: boolean }> {
-  if (
-    !cacheScope ||
-    typeof nextEmailState !== "string" ||
-    nextEmailState.length === 0 ||
-    nextEmailState.length > 256 ||
-    newEmailIds.length > 100 ||
-    newEmailIds.some((id) => typeof id !== "string" || id.length === 0 || id.length > 256)
-  ) {
-    throw new Error("Notification state is invalid.");
-  }
-  const database = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(NOTIFICATION_STORE, "readwrite");
-    const store = transaction.objectStore(NOTIFICATION_STORE);
-    const request = store.get(cacheScope);
-    let result: { committed: boolean; notifyEmailIds: string[]; enabled: boolean } = {
-      committed: false,
-      notifyEmailIds: [],
-      enabled: false,
-    };
-    request.onsuccess = () => {
-      const current = request.result as OfflineNotificationState | undefined;
-      const plan = planOfflineNotificationCommit(
-        cacheScope,
-        current ?? null,
-        expectedEmailState,
-        nextEmailState,
-        newEmailIds,
-      );
-      if (!plan.committed || !plan.state) return;
-      store.put(plan.state);
-      result = {
-        committed: true,
-        notifyEmailIds: plan.notifyEmailIds,
-        enabled: plan.state.enabled,
-      };
-    };
-    request.onerror = () => {
-      transaction.abort();
-    };
-    transaction.oncomplete = () => {
-      database.close();
-      resolve(result);
-    };
-    transaction.onerror = () => {
-      database.close();
-      reject(transaction.error ?? new Error("Notification state could not be saved."));
-    };
-    transaction.onabort = () => {
-      database.close();
-      reject(transaction.error ?? new Error("Notification state could not be saved."));
-    };
-  });
-}
-
-export async function setOfflineNotificationsEnabled(
-  cacheScope: string,
-  enabled: boolean,
-): Promise<void> {
-  const database = await openDatabase();
-  await new Promise<void>((resolve, reject) => {
-    const transaction = database.transaction(NOTIFICATION_STORE, "readwrite");
-    const store = transaction.objectStore(NOTIFICATION_STORE);
-    const request = store.get(cacheScope);
-    request.onsuccess = () => {
-      const current = request.result as OfflineNotificationState | undefined;
-      if (!current || !current.emailState) {
-        transaction.abort();
-        return;
-      }
-      store.put({ ...current, enabled, updatedAt: Date.now() });
-    };
-    request.onerror = () => transaction.abort();
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error("Notification preference could not be saved."));
-    transaction.onabort = () => reject(transaction.error ?? new Error("Notification preference could not be saved."));
-  }).finally(() => database.close());
 }
 
 export async function saveOfflineMessage(
@@ -380,13 +278,13 @@ export async function touchOfflineMessage(
 export async function clearOtherOfflineAccounts(activeScope: string): Promise<void> {
   const database = await openDatabase();
   return new Promise((resolve, reject) => {
-    const transaction = database.transaction([MESSAGE_STORE, ACCOUNT_STORE, NOTIFICATION_STORE], "readwrite");
+    const transaction = database.transaction([MESSAGE_STORE, ACCOUNT_STORE, LEGACY_NOTIFICATION_STORE], "readwrite");
     const messageStore = transaction.objectStore(MESSAGE_STORE);
     const accountStore = transaction.objectStore(ACCOUNT_STORE);
-    const notificationStore = transaction.objectStore(NOTIFICATION_STORE);
+    const notificationStore = transaction.objectStore(LEGACY_NOTIFICATION_STORE);
     const messagesRequest = messageStore.getAll();
     const accountsRequest = accountStore.getAll();
-    const notificationsRequest = notificationStore.getAll();
+    const notificationKeysRequest = notificationStore.getAllKeys();
     messagesRequest.onsuccess = () => {
       for (const record of messagesRequest.result as OfflineMessageRecord[]) {
         if (record.cacheScope !== activeScope) messageStore.delete(record.cacheKey);
@@ -397,9 +295,9 @@ export async function clearOtherOfflineAccounts(activeScope: string): Promise<vo
         if (account.cacheScope !== activeScope) accountStore.delete(account.cacheScope);
       }
     };
-    notificationsRequest.onsuccess = () => {
-      for (const state of notificationsRequest.result as OfflineNotificationState[]) {
-        if (state.cacheScope !== activeScope) notificationStore.delete(state.cacheScope);
+    notificationKeysRequest.onsuccess = () => {
+      for (const key of notificationKeysRequest.result) {
+        if (key !== activeScope) notificationStore.delete(key);
       }
     };
     transaction.oncomplete = () => {
@@ -414,10 +312,10 @@ export async function clearOtherOfflineAccounts(activeScope: string): Promise<vo
 export async function clearAllOfflineMail(): Promise<void> {
   const database = await openDatabase();
   await new Promise<void>((resolve, reject) => {
-    const transaction = database.transaction([MESSAGE_STORE, ACCOUNT_STORE, NOTIFICATION_STORE], "readwrite");
+    const transaction = database.transaction([MESSAGE_STORE, ACCOUNT_STORE, LEGACY_NOTIFICATION_STORE], "readwrite");
     transaction.objectStore(MESSAGE_STORE).clear();
     transaction.objectStore(ACCOUNT_STORE).clear();
-    transaction.objectStore(NOTIFICATION_STORE).clear();
+    transaction.objectStore(LEGACY_NOTIFICATION_STORE).clear();
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error ?? new Error("Offline cache could not be cleared."));
     transaction.onabort = () => reject(transaction.error ?? new Error("Offline cache could not be cleared."));
