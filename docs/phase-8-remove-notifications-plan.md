@@ -1,5 +1,6 @@
 ---
-status: draft
+status: approved
+approved: 2026-12-20 by Ravel
 ---
 
 # Phase 8 — Remove webmail notifications
@@ -25,11 +26,12 @@ new-mail toasts, and click-through from alerts disappear.
 
 | Option | What Ravel sees | Extra inbox requests in eight hours | Provisioned memory in eight hours, including the session guard |
 | --- | --- | ---: | ---: |
-| **1. Refresh and fresh page loads (recommended)** | New mail appears on Refresh or reopening. An idle Inbox waits for the next load. | 0 | ~0.13 GB-hours |
+| **1. Refresh and fresh page loads (selected)** | New mail appears on Refresh or reopening. An idle Inbox waits for the next load. | 0 | ~0.13 GB-hours |
 | 2. Add a visible Inbox timer | New mail also appears within about three minutes plus request time while the personal Inbox list is visible and online. Refresh and reopening still work. | Up to 160 | ~0.22 GB-hours |
 
-Option 1 uses the existing Inbox load and avoids idle mail requests. With
-Option 2, a three-minute timer would run only on the visible, online, unfiltered
+This release uses option 1. It keeps the existing Inbox load and avoids idle
+mail requests. With option 2, a three-minute timer would run only on the
+visible, online, unfiltered
 first page of the personal Inbox list. Each tick would use the same authenticated
 `GET /api/mail` listing path, with one list request in flight per tab. It would
 skip busy or hidden tabs, with no catch-up bursts or scheduled shared-account
