@@ -22,7 +22,6 @@ import {
   createMailAttachmentReceipt,
   resolveMailAttachmentReceipts,
 } from "./mail-attachment-receipt.mts";
-import { expandJmapEventSourceUrl } from "./event-source.mts";
 
 const CORE_CAPABILITY = "urn:ietf:params:jmap:core";
 const MAIL_CAPABILITY = "urn:ietf:params:jmap:mail";
@@ -59,8 +58,6 @@ const EMAIL_SEND_MARKER_SET_CALL_ID = "phase5-send-marker-set";
 const EMAIL_ATTACHMENT_GET_CALL_ID = "phase6-email-attachment-get";
 const EMAIL_OFFLINE_CHANGES_CALL_ID = "phase7-offline-email-changes";
 const EMAIL_OFFLINE_STATE_GET_CALL_ID = "phase7-offline-email-state-get";
-const EMAIL_NOTIFICATION_CHANGES_CALL_ID = "phase8-notification-email-changes";
-const EMAIL_NOTIFICATION_STATE_GET_CALL_ID = "phase8-notification-email-state-get";
 const MAX_SESSION_REDIRECTS = 5;
 const REQUEST_TIMEOUT_MS = 15_000;
 const OFFLINE_SYNC_OPERATION_TIMEOUT_MS = 8_000;
@@ -364,23 +361,6 @@ export interface JmapOfflineSyncResult {
   reset: boolean;
 }
 
-export interface JmapNewInboxMessage {
-  id: string;
-  threadId: string;
-  senderName: string;
-  senderEmail: string;
-  subject: string;
-}
-
-export interface JmapInboxChangesResult {
-  emailState: string;
-  newInboxEmailIds: string[];
-  newInboxMessages: JmapNewInboxMessage[];
-  hasMore: boolean;
-  hasInboxChanges: boolean;
-  reset: boolean;
-}
-
 export interface JmapInboxSmokeResult {
   mailboxCount: number;
   roles: string[];
@@ -463,13 +443,6 @@ export class JmapOfflineSyncIncompleteError extends JmapPocError {
   constructor() {
     super("The offline mail sync could not complete within its limits.");
     this.name = "JmapOfflineSyncIncompleteError";
-  }
-}
-
-export class JmapInboxChangesIncompleteError extends JmapPocError {
-  constructor() {
-    super("Inbox changes could not be fully checked before the operation deadline.");
-    this.name = "JmapInboxChangesIncompleteError";
   }
 }
 
@@ -1990,16 +1963,13 @@ function offlineEmailGetRequest(
   };
 }
 
-function offlineEmailStateRequest(
-  accountId: string,
-  callId = EMAIL_OFFLINE_STATE_GET_CALL_ID,
-) {
+function offlineEmailStateRequest(accountId: string) {
   return {
     using: [CORE_CAPABILITY, MAIL_CAPABILITY],
     methodCalls: [[
       "Email/get",
       { accountId, ids: [], properties: ["id"] },
-      callId,
+      EMAIL_OFFLINE_STATE_GET_CALL_ID,
     ]],
   };
 }
@@ -2266,368 +2236,6 @@ export async function runJmapOAuthOfflineSync({
   return result;
 }
 
-async function getCurrentEmailState(
-  context: JmapApiContext,
-  callId: string,
-): Promise<string> {
-  const responseJson = await postJmapApi({
-    apiUrl: context.apiUrl,
-    authorization: context.authorization,
-    requestBody: offlineEmailStateRequest(context.accountId, callId),
-    methodName: "Email/get notification state",
-    fetchImpl: context.fetchImpl,
-    maxResponseBytes: 256 * 1024,
-  });
-  const { payload } = getMethodResponse(responseJson, callId, "Email/get");
-  if (
-    payload.accountId !== context.accountId ||
-    !Array.isArray(payload.list) || payload.list.length !== 0 ||
-    !Array.isArray(payload.notFound) || payload.notFound.length !== 0
-  ) {
-    throw new JmapPocError("The JMAP API returned an invalid notification state.");
-  }
-  return validateOfflineState(payload.state);
-}
-
-function notificationChangesRequest(accountId: string, sinceState: string) {
-  return {
-    using: [CORE_CAPABILITY, MAIL_CAPABILITY],
-    methodCalls: [[
-      "Email/changes",
-      { accountId, sinceState, maxChanges: 100 },
-      EMAIL_NOTIFICATION_CHANGES_CALL_ID,
-    ]],
-  };
-}
-
-function notificationEmailGetRequest(accountId: string, ids: string[], callId: string) {
-  return {
-    using: [CORE_CAPABILITY, MAIL_CAPABILITY],
-    methodCalls: [[
-      "Email/get",
-      { accountId, ids, properties: ["id", "mailboxIds"] },
-      callId,
-    ]],
-  };
-}
-
-async function getInboxMembershipForEmails(
-  context: JmapApiContext,
-  emailIds: string[],
-  inboxId: string,
-): Promise<Set<string>> {
-  const inInbox = new Set<string>();
-  const batchSize = maxObjectsInGet(context);
-  for (let start = 0; start < emailIds.length; start += batchSize) {
-    const requestedIds = emailIds.slice(start, start + batchSize);
-    const callId = `phase8-notification-email-get-${start}`;
-    const responseJson = await postJmapApi({
-      apiUrl: context.apiUrl,
-      authorization: context.authorization,
-      requestBody: notificationEmailGetRequest(context.accountId, requestedIds, callId),
-      methodName: "Email/get notification metadata",
-      fetchImpl: context.fetchImpl,
-      maxResponseBytes: 256 * 1024,
-    });
-    const { payload } = getMethodResponse(responseJson, callId, "Email/get");
-    if (
-      payload.accountId !== context.accountId ||
-      typeof payload.state !== "string" ||
-      payload.state.length === 0 ||
-      !Array.isArray(payload.list) ||
-      !Array.isArray(payload.notFound)
-    ) {
-      throw new JmapPocError("The JMAP API returned invalid notification metadata.");
-    }
-    const requested = new Set(requestedIds);
-    const covered = new Set<string>();
-    for (const candidate of payload.list) {
-      const email = objectValue(candidate);
-      if (
-        !email ||
-        typeof email.id !== "string" ||
-        !requested.has(email.id) ||
-        covered.has(email.id)
-      ) {
-        throw new JmapPocError("The JMAP API returned inconsistent notification metadata.");
-      }
-      covered.add(email.id);
-      const mailboxIds = objectValue(email.mailboxIds);
-      if (mailboxIds?.[inboxId] === true) inInbox.add(email.id);
-    }
-    for (const missingId of payload.notFound) {
-      if (typeof missingId !== "string" || !requested.has(missingId) || covered.has(missingId)) {
-        throw new JmapPocError("The JMAP API returned inconsistent notification coverage.");
-      }
-      covered.add(missingId);
-    }
-    if (covered.size !== requested.size) {
-      throw new JmapPocError("The JMAP API omitted notification metadata.");
-    }
-  }
-  return inInbox;
-}
-
-const MAX_NOTIFICATION_MESSAGES = 10;
-
-function sanitizeNotificationText(value: unknown, maxLength: number): string {
-  const bounded = boundedString(value, maxLength);
-  if (!bounded) return "";
-  return bounded.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
-}
-
-function notificationSummaryRequest(accountId: string, ids: string[], callId: string) {
-  return {
-    using: [CORE_CAPABILITY, MAIL_CAPABILITY],
-    methodCalls: [[
-      "Email/get",
-      { accountId, ids, properties: ["id", "threadId", "from", "subject"] },
-      callId,
-    ]],
-  };
-}
-
-async function getNewInboxMessageSummaries(
-  context: JmapApiContext,
-  emailIds: string[],
-): Promise<JmapNewInboxMessage[]> {
-  if (emailIds.length === 0) return [];
-  const targetIds = emailIds.slice(-MAX_NOTIFICATION_MESSAGES);
-  const byId = new Map<string, JmapNewInboxMessage>();
-  const batchSize = maxObjectsInGet(context);
-
-  for (let start = 0; start < targetIds.length; start += batchSize) {
-    const requestedIds = targetIds.slice(start, start + batchSize);
-    const callId = `phase8-notification-summary-${start}`;
-    const responseJson = await postJmapApi({
-      apiUrl: context.apiUrl,
-      authorization: context.authorization,
-      requestBody: notificationSummaryRequest(context.accountId, requestedIds, callId),
-      methodName: "Email/get notification summaries",
-      fetchImpl: context.fetchImpl,
-      maxResponseBytes: 256 * 1024,
-    });
-    const { payload } = getMethodResponse(responseJson, callId, "Email/get");
-    if (
-      payload.accountId !== context.accountId ||
-      !Array.isArray(payload.list) ||
-      !Array.isArray(payload.notFound)
-    ) {
-      throw new JmapPocError("The JMAP API returned invalid notification summaries.");
-    }
-    const requested = new Set(requestedIds);
-    for (const candidate of payload.list) {
-      const email = objectValue(candidate);
-      if (!email || typeof email.id !== "string" || !requested.has(email.id) || byId.has(email.id)) {
-        continue;
-      }
-      const from = parseEmailAddresses(email.from)[0];
-      const threadId =
-        typeof email.threadId === "string" &&
-        email.threadId.length > 0 &&
-        email.threadId.length <= 256
-          ? email.threadId
-          : email.id;
-      byId.set(email.id, {
-        id: email.id,
-        threadId,
-        senderName: sanitizeNotificationText(from?.name, 128),
-        senderEmail: sanitizeNotificationText(from?.email, 256),
-        subject: sanitizeNotificationText(email.subject, 256),
-      });
-    }
-  }
-
-  return targetIds.flatMap((id) => {
-    const message = byId.get(id);
-    return message ? [message] : [];
-  });
-}
-
-export async function runJmapOAuthInboxChanges({
-  accessToken,
-  expectedAccountId,
-  sinceState,
-  sessionUrl = "https://mail.rekad.id/.well-known/jmap",
-  trustedOrigins = ["https://mail.rekad.id"],
-  allowInsecureHttp = false,
-  fetchImpl = fetch,
-}: {
-  accessToken: string;
-  expectedAccountId: string;
-  sinceState: string | null;
-  sessionUrl?: string;
-  trustedOrigins?: string[];
-  allowInsecureHttp?: boolean;
-  fetchImpl?: typeof fetch;
-}): Promise<JmapInboxChangesResult> {
-  const validatedState = sinceState === null ? null : validateOfflineState(sinceState);
-  const operationFetchImpl = withJmapOperationDeadline(
-    fetchImpl,
-    OFFLINE_SYNC_OPERATION_TIMEOUT_MS,
-    () => new JmapInboxChangesIncompleteError(),
-  );
-  const context = await createOAuthJmapContext({
-    accessToken,
-    expectedAccountId,
-    sessionUrl,
-    trustedOrigins,
-    allowInsecureHttp,
-    fetchImpl: operationFetchImpl,
-  });
-  if (validatedState === null) {
-    const emailState = await getCurrentEmailState(context, EMAIL_NOTIFICATION_STATE_GET_CALL_ID);
-    return {
-      emailState,
-      newInboxEmailIds: [],
-      newInboxMessages: [],
-      hasMore: false,
-      hasInboxChanges: false,
-      reset: true,
-    };
-  }
-
-  let changesPayload: Record<string, unknown>;
-  try {
-    const responseJson = await postJmapApi({
-      apiUrl: context.apiUrl,
-      authorization: context.authorization,
-      requestBody: notificationChangesRequest(context.accountId, validatedState),
-      methodName: "Email/changes notifications",
-      fetchImpl: operationFetchImpl,
-      maxResponseBytes: 256 * 1024,
-    });
-    changesPayload = getMethodResponse(
-      responseJson,
-      EMAIL_NOTIFICATION_CHANGES_CALL_ID,
-      "Email/changes",
-    ).payload;
-  } catch (error) {
-    if (!(error instanceof JmapOfflineStateUnavailableError)) throw error;
-    return {
-      emailState: await getCurrentEmailState(context, EMAIL_NOTIFICATION_STATE_GET_CALL_ID),
-      newInboxEmailIds: [],
-      newInboxMessages: [],
-      hasMore: false,
-      hasInboxChanges: false,
-      reset: true,
-    };
-  }
-
-  const emailState = validateOfflineState(changesPayload.newState);
-  if (
-    changesPayload.accountId !== context.accountId ||
-    changesPayload.oldState !== validatedState ||
-    typeof changesPayload.hasMoreChanges !== "boolean"
-  ) {
-    throw new JmapPocError("The JMAP API returned invalid notification changes.");
-  }
-  const created = parseOfflineChangeIds(changesPayload.created);
-  const updated = parseOfflineChangeIds(changesPayload.updated);
-  const destroyed = parseOfflineChangeIds(changesPayload.destroyed);
-  const allIds = new Set([...created, ...updated, ...destroyed]);
-  if (
-    allIds.size !== created.length + updated.length + destroyed.length ||
-    allIds.size > 100
-  ) {
-    throw new JmapPocError("The JMAP API returned overlapping notification changes.");
-  }
-
-  let newInboxEmailIds: string[] = [];
-  let newInboxMessages: JmapNewInboxMessage[] = [];
-  const candidateIds = [...new Set([...created, ...updated])];
-  if (candidateIds.length > 0) {
-    const inboxId = (await fetchMailboxList(context)).find((mailbox) => mailbox.role === "inbox")?.id;
-    if (inboxId) {
-      const inInbox = await getInboxMembershipForEmails(context, candidateIds, inboxId);
-      newInboxEmailIds = created.filter((emailId) => inInbox.has(emailId));
-      if (newInboxEmailIds.length > 0) {
-        newInboxMessages = await getNewInboxMessageSummaries(context, newInboxEmailIds);
-      }
-    }
-  }
-  if (isJmapOperationDeadlineExceeded(operationFetchImpl)) {
-    throw jmapOperationDeadlineError(operationFetchImpl);
-  }
-  return {
-    emailState,
-    newInboxEmailIds,
-    newInboxMessages,
-    hasMore: changesPayload.hasMoreChanges,
-    hasInboxChanges: allIds.size > 0,
-    reset: false,
-  };
-}
-
-export type JmapEventStreamResult =
-  | { supported: false }
-  | { supported: true; accountId: string; response: Response };
-
-export async function openJmapOAuthEventStream({
-  accessToken,
-  expectedAccountId,
-  sessionUrl = "https://mail.rekad.id/.well-known/jmap",
-  trustedOrigins = ["https://mail.rekad.id"],
-  allowInsecureHttp = false,
-  signal,
-  fetchImpl = fetch,
-}: {
-  accessToken: string;
-  expectedAccountId: string;
-  sessionUrl?: string;
-  trustedOrigins?: string[];
-  allowInsecureHttp?: boolean;
-  signal?: AbortSignal;
-  fetchImpl?: typeof fetch;
-}): Promise<JmapEventStreamResult> {
-  const parsedSessionUrl = parseUrl(sessionUrl, undefined, allowInsecureHttp);
-  const allowedOrigins = parseTrustedOrigins(trustedOrigins, parsedSessionUrl, allowInsecureHttp);
-  const context = await createOAuthJmapContext({
-    accessToken,
-    expectedAccountId,
-    sessionUrl,
-    trustedOrigins,
-    allowInsecureHttp,
-    fetchImpl,
-  });
-  if (!context.eventSourceUrl) {
-    return { supported: false };
-  }
-
-  let targetUrl: URL;
-  try {
-    targetUrl = expandJmapEventSourceUrl(context.eventSourceUrl, allowedOrigins, allowInsecureHttp);
-  } catch {
-    return { supported: false };
-  }
-
-  const response = await fetchImpl(targetUrl, {
-    method: "GET",
-    headers: {
-      authorization: context.authorization,
-      accept: "text/event-stream",
-      "cache-control": "no-cache",
-    },
-    redirect: "error",
-    signal,
-  });
-
-  if (response.status === 404 || response.status === 405 || response.status === 501) {
-    void response.body?.cancel().catch(() => undefined);
-    return { supported: false };
-  }
-  if (!response.ok || !response.body) {
-    void response.body?.cancel().catch(() => undefined);
-    throw new JmapPocError(`JMAP EventSource failed with HTTP ${response.status}.`);
-  }
-  const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-  if (contentType !== "text/event-stream") {
-    void response.body.cancel().catch(() => undefined);
-    return { supported: false };
-  }
-  return { supported: true, accountId: context.accountId, response };
-}
-
 function emailMarkReadRequest(accountId: string, emailId: string) {
   return {
     using: [CORE_CAPABILITY, MAIL_CAPABILITY],
@@ -2679,7 +2287,6 @@ interface JmapApiContext {
   apiUrl: URL;
   uploadUrl: URL;
   downloadUrl: URL;
-  eventSourceUrl?: URL;
   accountId: string;
   /** The OAuth session's own account; accountId differs only for a shared account. */
   primaryAccountId: string;
@@ -2758,7 +2365,6 @@ async function createJmapApiContext({
     apiUrl: endpoints.apiUrl,
     uploadUrl: endpoints.uploadUrl,
     downloadUrl: endpoints.downloadUrl,
-    ...(endpoints.eventSourceUrl ? { eventSourceUrl: endpoints.eventSourceUrl } : {}),
     accountId,
     primaryAccountId,
     readOnly,
