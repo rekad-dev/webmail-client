@@ -164,6 +164,29 @@ test("hidden tabs poll for enabled alerts and catch up as soon as they become vi
   assert.equal(tab.streams.length, 2);
 });
 
+test("hiding just before the alert poll is due preserves its one-minute deadline", async (t) => {
+  const tick = useClock(t);
+  const tab = makeTab(t, { withLocks: false });
+
+  tab.update(visible);
+  const firstPoll = Date.now();
+  await tick(59_999);
+  assert.deepEqual(tab.polls, [firstPoll]);
+
+  tab.update(hidden);
+  await tick(1);
+  assert.deepEqual(tab.polls, [firstPoll, firstPoll + 60_000]);
+
+  tab.update(visible);
+  await tick(1);
+  assert.equal(tab.polls.length, 3);
+  const returnPoll = tab.polls[2]!;
+
+  tab.update(hidden);
+  await tick(59_999);
+  assert.equal(tab.polls[3], returnPoll + 60_000);
+});
+
 test("alerts off use a three-minute visible poll and open no stream", async (t) => {
   const tick = useClock(t);
   const tab = makeTab(t);

@@ -94,6 +94,7 @@ export function createNotificationUpdates({
   let activity: Activity | undefined;
   let stopped = false;
   let streamUnsupported = false;
+  let pollIntervalStartedAt: number | undefined;
   let nextConnectAt = 0;
   let errorAttempts = 0;
   let manualPoll: (() => void) | undefined;
@@ -109,11 +110,14 @@ export function createNotificationUpdates({
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let streamTimer: ReturnType<typeof setTimeout> | undefined;
     let stateTimer: ReturnType<typeof setTimeout> | undefined;
-    let lastCheck = -Infinity;
     let checking = false;
     let checkAgain = false;
 
-    function schedulePoll(delay: number) {
+    function schedulePoll(immediately = false) {
+      const now = Date.now();
+      // If the tab starts hidden, begin its first interval here.
+      pollIntervalStartedAt ??= now;
+      const delay = immediately ? 0 : Math.max(0, pollIntervalStartedAt + pollInterval - now);
       pollTimer = setTimeout(() => void checkInbox(), delay);
     }
 
@@ -125,7 +129,7 @@ export function createNotificationUpdates({
       }
       clearTimeout(pollTimer);
       checking = true;
-      lastCheck = Date.now();
+      pollIntervalStartedAt = Date.now();
       try {
         if (visible || !requestLock) {
           await poll(signal);
@@ -146,9 +150,8 @@ export function createNotificationUpdates({
       } finally {
         checking = false;
         if (!signal.aborted) {
-          const delay = checkAgain ? 0 : Math.max(0, lastCheck + pollInterval - Date.now());
+          schedulePoll(checkAgain);
           checkAgain = false;
-          schedulePoll(delay);
         }
       }
     }
@@ -169,7 +172,7 @@ export function createNotificationUpdates({
           if (event === "ready") {
             setTransport("live");
             // Catch up on mail received while the stream was closed.
-            if (Date.now() - lastCheck >= RECENT_CHECK_MS) void checkInbox();
+            if (Date.now() - (pollIntervalStartedAt ?? -Infinity) >= RECENT_CHECK_MS) void checkInbox();
           } else {
             clearTimeout(stateTimer);
             stateTimer = setTimeout(() => void checkInbox(true), STATE_DEBOUNCE_MS);
@@ -214,7 +217,7 @@ export function createNotificationUpdates({
       manualPoll = () => void checkInbox(true);
       void checkInbox().then(scheduleStream);
     } else {
-      schedulePoll(pollInterval);
+      schedulePoll();
     }
     return finished;
   }
