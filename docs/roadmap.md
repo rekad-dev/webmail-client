@@ -1,8 +1,8 @@
 # Roadmap
 
 The work follows the product phases in `PROMPT.md`. Phases 0 through 4 and 6
-are complete. Phases 5, 7, and 8 are implemented in part and remain in progress
-while the recorded verification gaps are resolved.
+are complete. Phases 5 and 7 have verification gaps. Phase 8 removes browser
+alerts and is awaiting release review.
 
 | Phase | Scope | Priority | Status |
 | --- | --- | --- | --- |
@@ -14,7 +14,7 @@ while the recorded verification gaps are resolved.
 | 5 | Essential mailbox actions, search, threads, and drafts | P1 | In progress: implementation and most checks are complete; Trash-membership observation remains unresolved and Archive is unavailable on the test account |
 | 6 | Attachments, responsive UX, and accessibility refinement | P1 | Complete: production attachment upload/download, desktop/phone rendering, keyboard focus, and independent review passed |
 | 7 | Limited offline storage and synchronization | P2, optional | In progress: bounded cache and JMAP sync implemented; offline reconnect, account-isolation, and logout checks remain pending |
-| 8 | Polling, JMAP events, and optional notifications | P2, optional | In progress: polling and opt-in browser alerts implemented; live notification behavior remains unverified; EventSource and Web Push remain deferred |
+| 8 | Remove browser alerts, notification polling, and JMAP streaming | P2 | Implemented in [PR #3](https://github.com/rekad-dev/webmail-client/pull/3). Merge and promotion require Ravel's approval. |
 | Cross-phase | Rich-text composition and fixed rekad header/footer | P1 | Banner customization is disabled; every message gets a fixed header image and footer (see handoff) |
 
 Phase 4 is the first usable MVP boundary. Phase 1 reused the existing `webmail`

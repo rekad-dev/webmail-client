@@ -5,6 +5,15 @@ scope: session-handoff
 
 # Session Handoff
 
+## Current safe step — Phase 8 notification removal
+
+Begin with the signed-out verification recorded in
+[PR #3](https://github.com/rekad-dev/webmail-client/pull/3). Ravel decides
+whether to merge and when to promote the protected stage. The production
+origin guard limits stage checks to signed out. Run the
+[Inbox browser regression](../../tests/browser/inbox-refresh.md) with approved
+synthetic mail on an origin that accepts sign-in.
+
 ## 2026-11-03 production deployment after access restoration
 
 The user restored Vercel access and explicitly requested deployment. Code
@@ -760,13 +769,11 @@ missing `stalwart-webui` record is a future hardening prerequisite and not an
 MVP blocker. The admin API key is never used for app authentication or mailbox
 access. The provider-settings audit can remain deferred.
 
-## Current safe step
+## Historical Phase 5–7 follow-up
 
-The approved TaskSpace 16 checklist is complete and remains at the signed-in
-Inbox. Ask the user to authorize opening and saving one exact test message
-offline before attempting Phase 7 sync/cache-clearing checks. Ask separately
-before granting notification permission or causing a test message to arrive.
-Do not repeat the Phase 5 Trash mutation without renewed approval.
+The approved TaskSpace 16 checklist ended at the signed-in Inbox. Phase 7
+sync and cache-clearing checks still require permission to open and save an
+exact test message. The Phase 5 Trash mutation requires renewed approval.
 
 The new authenticated, body-free `/api/mail/location?emailId=...` endpoint was
 deployed to `https://webmail.rekad.id` as

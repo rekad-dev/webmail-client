@@ -72,8 +72,8 @@
     },
     {
       "id": "phase-8",
-      "name": "Notifications and real-time updates",
-      "description": "Optional polling, JMAP event updates, browser notifications, and background push only when justified.",
+      "name": "Remove webmail notifications",
+      "description": "Remove browser alerts, notification polling, and JMAP streaming. Load new mail on Refresh or a fresh page load. Release awaits review.",
       "dependencies": [
         "phase-6"
       ],

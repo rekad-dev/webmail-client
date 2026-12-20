@@ -1,6 +1,21 @@
 # Progress
 
-## Current status — Phase 6 complete; Phases 5, 7, and 8 in progress
+## 2026-12-21 Phase 8 notification removal
+
+- The Inbox uses manual Refresh and fresh page loads for new mail. The
+  notification endpoints, JMAP stream and polling, browser alerts, and
+  Settings controls are removed. The legacy IndexedDB store stays at version
+  2 for rollback. The session guard and account cleanup still run.
+- Local verification passed with 280 tests and four production-build route
+  checks. Typecheck, build, and `git diff --check` passed.
+- The [Inbox browser regression](../tests/browser/inbox-refresh.md) uses a
+  dedicated test mailbox and synthetic mail. The signed-in check and legacy
+  browser-storage verification are pending.
+- Review the implementation and staging results in
+  [PR #3](https://github.com/rekad-dev/webmail-client/pull/3). Merge and
+  promotion require Ravel's approval.
+
+## Historical checkpoint — Phase 6 complete; Phases 5, 7, and 8 in progress
 
 - The reference UI is deployed to production at
   [webmail.rekad.id](https://webmail.rekad.id). Vercel deployment

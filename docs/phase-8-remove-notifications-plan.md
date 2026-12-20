@@ -31,9 +31,9 @@ new-mail toasts, and click-through from alerts disappear.
 
 This release uses option 1. It keeps the existing Inbox load and avoids idle
 mail requests. With option 2, a three-minute timer would run only on the
-visible, online, unfiltered
-first page of the personal Inbox list. Each tick would use the same authenticated
-`GET /api/mail` listing path, with one list request in flight per tab. It would
+visible, online, unfiltered first page of the personal Inbox list. Each
+tick would use the same authenticated `GET /api/mail` listing path, with one
+list request in flight per tab. It would
 skip busy or hidden tabs, with no catch-up bursts or scheduled shared-account
 lookup. Both options remove streaming, notification polling, and alerts.
 
@@ -135,10 +135,25 @@ the browser's settings. The new client neither reads it nor prompts for it.
 2. Run `pnpm test`, `pnpm typecheck`, `pnpm build`, and `git diff --check`.
    Check the build route list and make direct requests to the two removed
    notification URLs. Both must be absent and return 404, with no SSE response.
-   Signed-out `GET /api/mail` must still require authentication.
-3. Add a browser regression check with synthetic mail. Start on a signed-in
-   Inbox and confirm that a new `GET /api/mail` renders the listing. Make
-   another message available. Leave the Inbox open for more than three
+   Signed-out `GET /api/mail` must still require authentication. The
+   [build check](../tests/build/webmail-routes.test.mts) verifies all three.
+   Run it against a local production build from two terminals.
+
+   ```sh
+   pnpm build
+   AUTH_TRUST_HOST=true \
+     AUTH_SECRET="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')" \
+     pnpm start --hostname 127.0.0.1 --port 3000
+   ```
+
+   ```sh
+   node --test tests/build/webmail-routes.test.mts
+   ```
+
+3. Follow the [Inbox browser regression](../tests/browser/inbox-refresh.md)
+   with synthetic mail. Start on a signed-in Inbox and confirm that a fresh
+   `GET /api/mail` renders the listing. Make another message available and
+   leave the Inbox open for more than three
    minutes and switch away and back. The Network panel should show the
    existing auth check but zero automatic mail fetches or notification
    requests. Click **Refresh messages** and confirm it issues a fresh
@@ -150,8 +165,9 @@ the browser's settings. The new client neither reads it nor prompts for it.
 4. With a browser profile containing legacy cursor/preferences, verify that
    startup preserves the existing version and active account's records and
    that normal account cleanup and sign-out still clear the intended records.
-   Smoke-test signed-in Inbox and manual Refresh on the protected stage using
-   a dedicated test account and approved synthetic mail only.
+   Use a dedicated test account and approved synthetic mail for signed-in
+   validation. The production origin guard limits this stage to signed-out
+   checks. Run the signed-in smoke check after an approved promotion.
 
 ## Rollout and rollback
 
@@ -164,14 +180,12 @@ the browser's settings. The new client neither reads it nor prompts for it.
    and separate URL. Keep the implementation off auto-deployed `main` while
    validating the stage, and coordinate any other production deployment so
    the old deployment stays eligible for rollback. [Vercel staging and promotion](https://vercel.com/docs/deployments/promoting-a-deployment#staging-and-promoting-a-production-deployment)
-3. Verify the signed-in checks on that URL and confirm the production domain
-   still resolves to the recorded deployment. If the staged OAuth callback
-   cannot complete, hold promotion until the signed-in checks can run with
-   approved access. Preserve the existing trusted origin and session rules.
-   After Ravel gives the release go-ahead, promote that exact build. Confirm
-   the production domain and `sin1` again, then repeat the Inbox and Network
-   smoke checks. Review function activity and provisioned-memory usage
-   against a comparable pre-release window.
+3. Verify the signed-out routes on the protected URL and confirm the
+   production domain still resolves to the recorded deployment. Preserve the
+   existing trusted origin and session rules. Once Ravel approves promotion,
+   promote that exact build. Confirm the production domain and `sin1`, then
+   run the signed-in Inbox and Network smoke checks. Review function activity
+   and provisioned-memory usage against a comparable pre-release window.
 4. If sign-in, mailbox load, or manual Refresh regresses, use Instant Rollback
    to restore the recorded prior production deployment, then repeat the
    smoke checks. Hobby permits rollback to the immediately previous
@@ -183,9 +197,8 @@ the browser's settings. The new client neither reads it nor prompts for it.
 
 - PR #1 (Speed Insights) is independent. It can proceed on its own review and
   release schedule. [PR #1](https://github.com/rekad-dev/webmail-client/pull/1)
-- PR #2 (limiting notification connections) becomes redundant when Ravel
-  approves this spec. Close it after that approval. It remains open during
-  draft review. [PR #2](https://github.com/rekad-dev/webmail-client/pull/2)
+- PR #3 supersedes PR #2 after the decision to remove notifications.
+  [PR #2](https://github.com/rekad-dev/webmail-client/pull/2)
 - Allow half to one engineering day for removal, documentation and local
   checks, plus about half a day for staging and verification once access
   and test mail are available.
